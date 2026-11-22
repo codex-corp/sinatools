@@ -49,8 +49,11 @@ def main():
     args = parser.parse_args()
 
     if args.files:
-        for file in args.files:
-            print("file: ", file)
+        all_files = args.files
+        all_files.append("wsd")
+        all_files.append("semantic")
+        for file in all_files:
+            #print("file: ", file)
             if file == "wsd":
                 download_file(urls["morph"])
                 download_file(urls["ner"])
@@ -66,6 +69,15 @@ def main():
             elif file == "synonyms":
                 download_file(urls["graph_l2"])
                 download_file(urls["graph_l3"])
+            elif file == "morph":
+                download_file(urls["five_grams"])
+                download_file(urls["four_grams"])
+                download_file(urls["three_grams"])
+                download_file(urls["two_grams"])
+                download_file(urls["morph"])
+            if file == "semantic":
+                download_folder_from_hf("SinaLab/ArabGlossBERT", "bert-base-arabertv02_22_May_2021_00h_allglosses_unused01")
+                download_folder_from_hf("SinaLab/ArabGlossBERT", "bert-base-arabertv02")    
             else:
                url = urls[file]
                download_file(url)

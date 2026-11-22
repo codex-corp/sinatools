@@ -118,6 +118,7 @@ sinatools/ner/trainers/BertNestedTrainer.py
 sinatools/ner/trainers/BertTrainer.py
 sinatools/ner/trainers/__init__.py
 sinatools/relations/__init__.py
+sinatools/relations/predicate_maps.py
 sinatools/relations/relation_extractor.py
 sinatools/semantic_relatedness/__init__.py
 sinatools/semantic_relatedness/compute_relatedness.py
@@ -125,6 +126,7 @@ sinatools/synonyms/__init__.py
 sinatools/synonyms/synonyms_generator.py
 sinatools/utils/__init__.py
 sinatools/utils/charsets.py
+sinatools/utils/entity_utils.py
 sinatools/utils/parser.py
 sinatools/utils/readfile.py
 sinatools/utils/similarity.py
