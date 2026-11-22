@@ -83,7 +83,8 @@ def load_checkpoint(model_path):
 
     # Load BERT tagger
     model = load_object(train_config.network_config["fn"], train_config.network_config["kwargs"])
-    model = torch.nn.DataParallel(model)
+    if torch.cuda.device_count() > 1:
+        model = torch.nn.DataParallel(model)
 
     if torch.cuda.is_available():
         model = model.cuda()

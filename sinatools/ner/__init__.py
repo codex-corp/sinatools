@@ -28,7 +28,8 @@ with open(args_path, "r") as fh:
     train_config.__dict__ = json.load(fh)
 
 model = load_object(train_config.network_config["fn"], train_config.network_config["kwargs"])
-model = torch.nn.DataParallel(model)
+if torch.cuda.device_count() > 1:
+    model = torch.nn.DataParallel(model)
 
 if torch.cuda.is_available():
     model = model.cuda()
