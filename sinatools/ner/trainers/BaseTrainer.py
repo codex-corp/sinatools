@@ -6,6 +6,34 @@ import glob
 
 logger = logging.getLogger(__name__)
 
+# Checkpoints trained under torch.nn.DataParallel store every parameter with a
+# "module." prefix. Only that wrapper prefix is normalized.
+_WRAPPER_PREFIX = "module."
+# Non-persistent buffer saved by older transformers versions; it is not a
+# trained parameter and is absent from current model state dicts.
+_COMPATIBILITY_BUFFERS = ("bert.embeddings.position_ids",)
+
+
+def _normalise_checkpoint_state(state):
+    """Drop the known DataParallel wrapper prefix and reject collisions."""
+    normalised = {}
+    collisions = []
+    for key, value in state.items():
+        if not isinstance(key, str):
+            raise RuntimeError(f"Checkpoint state key is not a string: {key!r}")
+        normalised_key = (
+            key[len(_WRAPPER_PREFIX):] if key.startswith(_WRAPPER_PREFIX) else key
+        )
+        if normalised_key in normalised:
+            collisions.append(normalised_key)
+        normalised[normalised_key] = value
+    if collisions:
+        raise RuntimeError(
+            "Checkpoint parameter names collide after removing the DataParallel "
+            f"'module.' wrapper: {sorted(collisions)[:5]}"
+        )
+    return normalised
+
 
 class BaseTrainer:
     def __init__(
@@ -107,11 +135,65 @@ class BaseTrainer:
         :param checkpoint_path: str - path/to/checkpoints
         :return: None
         """
-        checkpoint_path = natsort.natsorted(glob.glob(f"{checkpoint_path}/checkpoint_*.pt"))
-        checkpoint_path = checkpoint_path[-1]
+        checkpoint_files = natsort.natsorted(
+            glob.glob(f"{checkpoint_path}/checkpoint_*.pt")
+        )
+        if not checkpoint_files:
+            raise FileNotFoundError(
+                f"No checkpoint_*.pt files found under {checkpoint_path}"
+            )
+        checkpoint_path = checkpoint_files[-1]
 
         logger.info("Loading checkpoint %s", checkpoint_path)
 
         device = None if torch.cuda.is_available() else torch.device('cpu')
         checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
-        self.model.load_state_dict(checkpoint["model"], strict=False)
+        if not isinstance(checkpoint, dict) or "model" not in checkpoint:
+            raise RuntimeError(
+                f"Checkpoint {checkpoint_path} does not contain a 'model' state"
+            )
+        state = checkpoint["model"]
+        if not isinstance(state, dict) or not state:
+            raise RuntimeError(
+                f"Checkpoint {checkpoint_path} contains an empty model state"
+            )
+        state = _normalise_checkpoint_state(state)
+
+        if self.model is None:
+            raise RuntimeError("Cannot load a checkpoint without a target model")
+        wrapped = isinstance(self.model, torch.nn.DataParallel)
+        target = self.model.module if wrapped else self.model
+        expected = target.state_dict()
+
+        missing = sorted(set(expected) - set(state))
+        extras = sorted(set(state) - set(expected))
+        unexpected = [key for key in extras if key not in _COMPATIBILITY_BUFFERS]
+        if missing or unexpected:
+            raise RuntimeError(
+                "Checkpoint does not match the model: "
+                f"missing={missing[:5]} (count={len(missing)}), "
+                f"unexpected={unexpected[:5]} (count={len(unexpected)})"
+            )
+        for key, target_tensor in expected.items():
+            source_tensor = state[key]
+            source_shape = tuple(getattr(source_tensor, "shape", ()))
+            if source_shape != tuple(target_tensor.shape):
+                raise RuntimeError(
+                    f"Checkpoint tensor shape mismatch for {key}: "
+                    f"checkpoint={source_shape}, model={tuple(target_tensor.shape)}"
+                )
+
+        load_state = {
+            (f"{_WRAPPER_PREFIX}{key}" if wrapped else key): state[key]
+            for key in expected
+        }
+        self.model.load_state_dict(load_state, strict=True)
+        logger.info(
+            "Loaded checkpoint %s (size=%d bytes, epoch=%s, parameters=%d, "
+            "compatibility_buffers=%s)",
+            checkpoint_path,
+            os.path.getsize(checkpoint_path),
+            checkpoint.get("epoch"),
+            len(expected),
+            sorted(set(extras) & set(_COMPATIBILITY_BUFFERS)),
+        )
